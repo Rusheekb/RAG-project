@@ -1,0 +1,33 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: uv sync --frozen
+      - name: Lint
+        run: |
+          uv run ruff check .
+          uv run ruff format --check .
+      - name: Unit tests
+        run: uv run pytest
+      - name: Offline end-to-end smoke test (no API key, no model downloads)
+        env:
+          RAG_EMBEDDING_MODEL: hashing
+          RAG_USE_RERANKER: "false"
+          RAG_LLM_MODEL: fake
+          RAG_STORAGE_DIR: storage-offline
+        run: |
+          uv run rag ingest
+          uv run rag eval --out-dir /tmp/eval
+          uv run rag ask "How many spaces per indentation level?"
