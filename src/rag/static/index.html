@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RAG Demo</title>
+<style>
+  :root { --bg:#f7f7f8; --card:#fff; --text:#1a1a1a; --muted:#666; --accent:#3b5bdb; --border:#e3e3e8; --code:#f0f0f3; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#141417; --card:#1d1d22; --text:#ececf1; --muted:#a0a0ab; --accent:#7c94ff; --border:#2e2e36; --code:#26262d; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.55 system-ui, -apple-system, sans-serif; background:var(--bg); color:var(--text); }
+  main { max-width: 860px; margin: 0 auto; padding: 32px 16px 64px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin: 0 0 20px; }
+  form { display:flex; flex-wrap:wrap; gap:8px; }
+  input[type=text] { flex:1 1 320px; padding:10px 12px; border:1px solid var(--border); border-radius:8px; background:var(--card); color:var(--text); font-size:15px; }
+  select, button { padding:10px 12px; border-radius:8px; border:1px solid var(--border); background:var(--card); color:var(--text); font-size:14px; }
+  button { background:var(--accent); color:#fff; border:none; cursor:pointer; }
+  button:disabled { opacity:.6; cursor:default; }
+  label.toggle { display:flex; align-items:center; gap:6px; color:var(--muted); font-size:14px; }
+  .card { background:var(--card); border:1px solid var(--border); border-radius:10px; padding:16px; margin-top:16px; }
+  #answer { white-space: pre-wrap; }
+  #answer code, .source pre { background:var(--code); border-radius:4px; padding:1px 4px; font-size:13px; }
+  .cite { color:var(--accent); cursor:pointer; font-weight:600; text-decoration:none; }
+  .meta { color:var(--muted); font-size:13px; margin-top:10px; }
+  .source { border-top:1px solid var(--border); padding:10px 0; }
+  .source:first-child { border-top:none; }
+  .source.hl { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+  .source h3 { font-size:14px; margin:0 0 4px; }
+  .source .sec { color:var(--muted); font-size:12px; }
+  .source pre { white-space:pre-wrap; margin:6px 0 0; padding:8px; max-height:160px; overflow:auto; }
+  .examples button { background:none; color:var(--accent); border:1px solid var(--border); padding:4px 10px; margin:4px 4px 0 0; font-size:13px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Ask the Python Enhancement Proposals</h1>
+  <p class="sub">Hybrid retrieval (BM25 + embeddings) &rarr; cross-encoder reranking &rarr; cited answer from Claude.</p>
+  <form id="f">
+    <input type="text" id="q" placeholder="Ask a question…" autocomplete="off" required>
+    <select id="mode" title="Retrieval mode">
+      <option value="hybrid">hybrid</option><option value="dense">dense</option><option value="sparse">sparse (BM25)</option>
+    </select>
+    <label class="toggle"><input type="checkbox" id="rerank" checked> rerank</label>
+    <button id="go">Ask</button>
+  </form>
+  <div class="examples" id="examples"></div>
+
+  <div class="card" id="answerCard" hidden>
+    <div id="answer"></div>
+    <div class="meta" id="meta"></div>
+  </div>
+  <div class="card" id="sourcesCard" hidden><div id="sources"></div></div>
+</main>
+<script>
+const EXAMPLES = [
+  "Why is it nicknamed the walrus operator?",
+  "How many spaces per indentation level does PEP 8 recommend?",
+  "What does the match statement's wildcard pattern do?",
+  "Which PEP lets you write int | str instead of Union[int, str]?",
+];
+const $ = (id) => document.getElementById(id);
+EXAMPLES.forEach(text => {
+  const b = document.createElement("button"); b.type = "button"; b.textContent = text;
+  b.onclick = () => { $("q").value = text; $("f").requestSubmit(); };
+  $("examples").appendChild(b);
+});
+
+const escapeHtml = (s) => s.replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+function renderAnswer(text) {
+  return escapeHtml(text)
+    .replace(/``([^`]+)``|`([^`]+)`/g, (_, a, b) => `<code>${a || b}</code>`)
+    .replace(/\[(\d+)\]/g, '<a class="cite" data-n="$1">[$1]</a>');
+}
+function renderSources(contexts) {
+  $("sources").innerHTML = contexts.map((c, i) => `
+    <div class="source" id="src-${i + 1}">
+      <h3>[${i + 1}] ${escapeHtml(c.chunk.title)}</h3>
+      <div class="sec">${escapeHtml(c.chunk.section || "")} · ${c.retriever} · score ${c.score.toFixed(3)}</div>
+      <pre>${escapeHtml(c.chunk.text)}</pre>
+    </div>`).join("");
+  $("sourcesCard").hidden = false;
+}
+$("answer").addEventListener("click", (e) => {
+  const n = e.target.dataset && e.target.dataset.n; if (!n) return;
+  document.querySelectorAll(".source").forEach(s => s.classList.remove("hl"));
+  const el = $("src-" + n); if (el) { el.classList.add("hl"); el.scrollIntoView({behavior: "smooth", block: "center"}); }
+});
+
+$("f").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const question = $("q").value.trim(); if (!question) return;
+  $("go").disabled = true; $("answerCard").hidden = false; $("sourcesCard").hidden = true;
+  $("answer").textContent = "Retrieving…"; $("meta").textContent = "";
+  let text = "";
+  try {
+    const res = await fetch("/query/stream", {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({question, mode: $("mode").value, rerank: $("rerank").checked}),
+    });
+    // Parse Server-Sent Events by hand: EventSource only supports GET requests.
+    const reader = res.body.getReader(); const decoder = new TextDecoder(); let buf = "";
+    while (true) {
+      const {value, done} = await reader.read(); if (done) break;
+      buf += decoder.decode(value, {stream: true});
+      let idx;
+      while ((idx = buf.indexOf("\n\n")) >= 0) {
+        const raw = buf.slice(0, idx); buf = buf.slice(idx + 2);
+        const dataLine = raw.split("\n").find(l => l.startsWith("data: "));
+        if (!dataLine) continue;
+        const ev = JSON.parse(dataLine.slice(6));
+        if (ev.type === "sources") { renderSources(ev.contexts); $("answer").textContent = ""; }
+        else if (ev.type === "token") { text += ev.text; $("answer").innerHTML = renderAnswer(text); }
+        else if (ev.type === "done") {
+          const t = ev.answer.timings_ms, u = ev.answer.usage;
+          $("meta").textContent = `retrieval ${t.retrieval ?? "–"} ms · rerank ${t.rerank ?? "–"} ms · first token ${t.time_to_first_token} ms · total ${t.total} ms` +
+            (u.input_tokens ? ` · ${u.input_tokens} in / ${u.output_tokens} out tokens` : "");
+        }
+        else if (ev.type === "error") { $("answer").textContent = "Error: " + ev.message; }
+      }
+    }
+  } catch (err) { $("answer").textContent = "Error: " + err; }
+  $("go").disabled = false;
+});
+</script>
+</body>
+</html>
