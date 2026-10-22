@@ -4,8 +4,10 @@ import pytest
 from qdrant_client import QdrantClient
 
 from rag.embeddings import HashingEmbedder
+from rag.generation.llm import FakeLLM
 from rag.ingest.chunking import chunk_documents
 from rag.models import Chunk, Document
+from rag.pipeline import RAGPipeline
 from rag.retrieval.retriever import Retriever
 from rag.vectorstore import QdrantVectorStore
 
@@ -47,3 +49,13 @@ def retriever(chunks) -> Retriever:
     store.recreate(dim=embedder.dim)
     store.add(chunks, embedder.embed_documents([c.embedding_text() for c in chunks]))
     return Retriever(chunks, embedder, store, reranker=None, candidate_k=10)
+
+
+@pytest.fixture
+def fake_llm() -> FakeLLM:
+    return FakeLLM()
+
+
+@pytest.fixture
+def pipeline(retriever, fake_llm) -> RAGPipeline:
+    return RAGPipeline(retriever, fake_llm, top_k=3, mode="hybrid", rerank=False)
