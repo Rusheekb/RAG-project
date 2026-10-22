@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+
+# Local config & secrets
+.env
+
+# Generated artifacts (rebuild with `make index`)
+storage/
+.cache/
+
+# Eval outputs (keep the committed summary in docs/)
+data/eval/results/
+storage-offline/
