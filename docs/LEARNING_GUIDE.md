@@ -62,10 +62,12 @@ fit in the prompt anyway. So documents are split into **chunks**. How you split 
 from pathlib import Path
 from rag.ingest.loaders import load_file
 from rag.ingest.chunking import chunk_document
+
 doc = load_file(Path("data/corpus/pep-0572.rst"))
-print(doc.text[:800])                      # RST headings became "# Heading"
+print(doc.text[:800])  # RST headings became "# Heading"
 chunks = chunk_document(doc, 1000, 150)
-print(len(chunks)); print(chunks[3].embedding_text())
+print(len(chunks))
+print(chunks[3].embedding_text())
 chunks_small = chunk_document(doc, 300, 50)
 print(len(chunks_small))
 ```
@@ -91,10 +93,13 @@ the vectors and finds nearest neighbours quickly. At scale it uses approximate i
 **Experiments**
 ```python
 from rag.embeddings import FastEmbedEmbedder
+
 e = FastEmbedEmbedder("BAAI/bge-small-en-v1.5")
 q = e.embed_query("how do I name constants?")
-d = e.embed_documents(["Constants are written in all capital letters.", "Use 4 spaces per indentation level."])
-print(d @ q)   # dot product = cosine similarity; the first should be higher
+d = e.embed_documents(
+    ["Constants are written in all capital letters.", "Use 4 spaces per indentation level."]
+)
+print(d @ q)  # dot product = cosine similarity; the first should be higher
 ```
 Then run `uv run rag retrieve "how should constants be named" --mode dense`.
 
